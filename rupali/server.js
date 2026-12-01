@@ -215,7 +215,7 @@ async function findYouTubeIds(query) {
       headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' },
       signal: AbortSignal.timeout(4500),
     })).text();
-    const ids = [...html.matchAll(/"videoRenderer":\s*\{\s*"videoId":\s*"([\w-]{11})"/g)].map((m) => m[1]);
+    const ids = [...html.matchAll(/"(?:videoRenderer|compactVideoRenderer|gridVideoRenderer)":\s*\{\s*"videoId":\s*"([\w-]{11})"/g)].map((m) => m[1]);
     if (ids.length) return [...new Set(ids)];
     const any = html.match(/"videoId":"([\w-]{11})"/)?.[1];
     if (any) return [any];

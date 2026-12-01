@@ -47,13 +47,13 @@ const startServer = () => {
 startServer();
 // Saving your settings (.env) or Rupali's actions (server.js) restarts just the server.
 const read = (f) => (fs.existsSync(path.join(ROOT, f)) ? fs.readFileSync(path.join(ROOT, f), 'utf8') : '');
-const last = { '.env': env, 'server.js': read('server.js') };
+const last = { '.env': env, 'server.js': read('server.js'), 'web.js': read('web.js'), 'files.js': read('files.js'), 'monitor.js': read('monitor.js') };
 for (const f of Object.keys(last)) {
   fs.watchFile(path.join(ROOT, f), { interval: 1000 }, () => {
     const now = read(f);
     if (now === last[f]) return;
     last[f] = now;
-    console.log(`\n${f === '.env' ? 'Settings' : 'Actions'} changed, restarting the Rupali server (the tool URL stays the same)...`);
+    console.log(`\n${f === '.env' ? 'Settings' : 'Code'} changed (${f}), restarting the Rupali server (the tool URL stays the same)...`);
     restarting = true;
     server.kill();
   });
