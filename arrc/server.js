@@ -1,4 +1,4 @@
-// Rupali: laptop action server for a Sarvam Voice Agent.
+// Jarvis Phone: laptop action server for a Sarvam Voice Agent.
 // You call your Sarvam number, the agent decides what to do, and calls these HTTPS tools
 // (through a cloudflared tunnel). Only a fixed allowlist of actions exists. No shell input
 // from the caller ever reaches a command line.
@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findFiles, findFolders, describe, describeFolder, parseQuery, buildIndex } from './files.js';
-import { searchWeb, fetchPage, findLink, getLastPage, waitPendingSearch } from './web.js';
+import { searchWeb, fetchPage, findLink, getLastPage } from './web.js';
 import { createMonitor } from './monitor.js';
 import { createClassroom } from './classroom.js';
 
@@ -20,7 +20,7 @@ for (const line of (fs.existsSync(path.join(ROOT, '.env')) ? fs.readFileSync(pat
   if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
 }
 const PORT = Number(process.env.PORT || 3710);
-const TOKEN = process.env.RUPALI_TOKEN || process.env.JARVIS_TOKEN || '';
+const TOKEN = process.env.JARVIS_TOKEN || '';
 const OWNER = (process.env.OWNER_NUMBER || '').replace(/\D/g, '');
 const ALLOW_NO_CALLER = String(process.env.ALLOW_NO_CALLER || 'true') === 'true';
 const OWNER_CALLER_ID = (process.env.OWNER_CALLER_ID || '').trim().toLowerCase();
@@ -30,12 +30,11 @@ const OWNER_HASHES = new Set(OWNER ? (() => {
   return forms.flatMap((f) => ['sha256', 'sha1', 'md5'].map((a) => crypto.createHash(a).update(f).digest('hex')));
 })() : []);
 let lastCaller = ''; // raw id of the most recent caller, shown only on the local /status page
-const NOTES = path.join(os.homedir(), 'Documents', 'Rupali Notes.md');
+const NOTES = path.join(os.homedir(), 'Documents', 'Jarvis Notes.md');
 
 const activity = []; // newest first, shown on the live page
 const recent = new Map(); // "action|input" -> { at, result promise }, for burst de-duplication
-const DEDUPE_MS = 1500;
-const REPEATABLE = new Set(['press_key', 'media_control', 'type_text', 'click_on_screen']);
+const DEDUPE_MS = 10_000;
 function record(entry) {
   activity.unshift({ at: new Date().toLocaleTimeString('en-IN'), ...entry });
   activity.length = Math.min(activity.length, 50);
@@ -67,12 +66,12 @@ function findChromeProfile(hint) {
     || null;
 }
 const openUrl = (url, profileHint = process.env.CHROME_PROFILE || '') => {
-  if (!CHROME) return psEnv('Start-Process $env:RUPALI_URL', { RUPALI_URL: url });
+  if (!CHROME) return psEnv('Start-Process $env:JARVIS_URL', { JARVIS_URL: url });
   const prof = findChromeProfile(profileHint);
   return run(CHROME, prof ? [`--profile-directory=${prof.dir}`, url] : [url]);
 };
 const ps = (cmd) => new Promise((resolve) => execFile('powershell.exe', ['-NoProfile', '-Command', cmd], { windowsHide: true, timeout: 8000 }, (e, out) => resolve(e ? '' : String(out).trim())));
-// Fixed PowerShell scripts. Caller-supplied text only ever travels in env vars (RUPALI_*), never in the script.
+// Fixed PowerShell scripts. Caller-supplied text only ever travels in env vars (JARVIS_*), never in the script.
 const psEnv = (script, vars = {}, { detached = false } = {}) => new Promise((resolve) => {
   const env = { ...process.env, ...vars };
   if (detached) {
@@ -85,15 +84,15 @@ const runScreen = (mode, target = '') => new Promise((resolve) => {
   execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'screen.ps1'), '-Mode', mode], {
     windowsHide: true,
     timeout: 8000,
-    env: { ...process.env, RUPALI_TARGET: target },
+    env: { ...process.env, JARVIS_TARGET: target },
   }, (e, out) => {
     if (e) return resolve({ ok: false, error: 'Could not read the screen.' });
     try { resolve(JSON.parse(String(out).trim())); } catch { resolve({ ok: false, error: 'Could not read the screen.' }); }
   });
 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const SPEAK = 'Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate=0; $s.Speak($env:RUPALI_TEXT)';
-const KEY = (vk, times = 1) => `$dll=Join-Path $env:TEMP 'RupaliWin32.dll'; if(Test-Path $dll){Add-Type -Path $dll}else{Add-Type -OutputAssembly $dll -TypeDefinition 'using System;using System.Runtime.InteropServices;namespace RupaliWin32{public static class Native{[DllImport("user32.dll")]public static extern void keybd_event(byte bVk,byte bScan,uint dwFlags,int dwExtraInfo);}}'}; 1..${times} | % { [RupaliWin32.Native]::keybd_event(${vk},0,0,0); Start-Sleep -Milliseconds 20; [RupaliWin32.Native]::keybd_event(${vk},0,2,0); Start-Sleep -Milliseconds 30 }`;
+const SPEAK = 'Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate=0; $s.Speak($env:JARVIS_TEXT)';
+const KEY = (vk, times = 1) => `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class K { [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo); }'; 1..${times} | % { [K]::keybd_event(${vk},0,0,0); Start-Sleep -Milliseconds 20; [K]::keybd_event(${vk},0,2,0); Start-Sleep -Milliseconds 40 }`;
 const MEDIA = {
   play: [KEY(0xB3), 'Toggled play and pause.'], pause: [KEY(0xB3), 'Toggled play and pause.'], resume: [KEY(0xB3), 'Toggled play and pause.'],
   next: [KEY(0xB0), 'Skipped to the next track.'], previous: [KEY(0xB1), 'Went back to the previous track.'], back: [KEY(0xB1), 'Went back to the previous track.'],
@@ -101,7 +100,7 @@ const MEDIA = {
   'volume down': [KEY(0xAE, 6), 'Turned the volume down.'], quieter: [KEY(0xAE, 6), 'Turned the volume down.'],
   mute: [KEY(0xAD), 'Toggled mute.'], unmute: [KEY(0xAD), 'Toggled mute.'],
 };
-const TYPE_SCRIPT = 'Add-Type -AssemblyName System.Windows.Forms; $prev = try { [System.Windows.Forms.Clipboard]::GetText() } catch { "" }; [System.Windows.Forms.Clipboard]::SetText($env:RUPALI_TEXT); Start-Sleep -Milliseconds 100; [System.Windows.Forms.SendKeys]::SendWait("^v" + $(if($env:RUPALI_ENTER -eq "1"){"{ENTER}"}else{""})); Start-Sleep -Milliseconds 120; if ($prev) { try { [System.Windows.Forms.Clipboard]::SetText($prev) } catch {} }';
+const TYPE_SCRIPT = 'Add-Type -AssemblyName System.Windows.Forms; $prev = try { [System.Windows.Forms.Clipboard]::GetText() } catch { "" }; Set-Clipboard -Value $env:JARVIS_TEXT; Start-Sleep -Milliseconds 80; [System.Windows.Forms.SendKeys]::SendWait("^v" + $(if($env:JARVIS_ENTER -eq "1"){"{ENTER}"}else{""})); Start-Sleep -Milliseconds 120; if ($prev) { try { Set-Clipboard -Value $prev } catch {} }';
 const KEYS = {
   enter: '{ENTER}', return: '{ENTER}', submit: '{ENTER}', tab: '{TAB}', escape: '{ESC}', esc: '{ESC}',
   space: ' ', backspace: '{BACKSPACE}', up: '{UP}', down: '{DOWN}', left: '{LEFT}', right: '{RIGHT}',
@@ -115,7 +114,7 @@ const ROUTINES = {
   study: { say: 'Study mode on. Lo-fi music and a fresh notepad.', urls: ['https://www.youtube.com/watch?v=jfKfPfyJRdk'], apps: [['notepad.exe', []]] },
   chill: { say: 'Chill mode on. Playing some music.', urls: ['https://www.youtube.com/results?search_query=arijit+singh+best+songs'], apps: [] },
   news: { say: 'Opening today\'s top news.', urls: ['https://news.google.com/home?hl=en-IN&gl=IN&ceid=IN:en'], apps: [] },
-  demo: { say: 'Demo mode. Opening Sarvam and the Rupali console.', urls: ['https://www.sarvam.ai', 'http://localhost:3710'], apps: [] },
+  demo: { say: 'Demo mode. Opening Sarvam and the Jarvis console.', urls: ['https://www.sarvam.ai', 'http://localhost:3710'], apps: [] },
 };
 
 async function readBattery() {
@@ -169,7 +168,7 @@ const monitor = createMonitor({
   record: (e) => record(e),
   battery: readBattery,
   health: readHealth,
-  onAlert: (msg) => { if (!monitor.status().configured) psEnv(SPEAK, { RUPALI_TEXT: msg }, { detached: true }); },
+  onAlert: (msg) => { if (!monitor.status().configured) psEnv(SPEAK, { JARVIS_TEXT: msg }, { detached: true }); },
 });
 const FOCUS_MUSIC = 'https://www.youtube.com/watch?v=jfKfPfyJRdk';
 
@@ -206,27 +205,7 @@ const APPS = {
 const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
 const norm = (s) => clean(s).toLowerCase().replace(/^(the|my)\s+/, '').replace(/[.!?]+$/, '');
 
-const FAST_APP_SITES = new Set(['youtube', 'gmail', 'google', 'whatsapp', 'maps', 'google maps', 'calendar', 'google calendar', 'drive', 'google drive', 'twitter', 'x', 'instagram', 'netflix', 'spotify', 'chatgpt', 'claude', 'sarvam']);
-
-async function findYouTubeIds(query) {
-  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
-  try {
-    const html = await (await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, {
-      headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' },
-      signal: AbortSignal.timeout(4500),
-    })).text();
-    const ids = [...html.matchAll(/"(?:videoRenderer|compactVideoRenderer|gridVideoRenderer)":\s*\{\s*"videoId":\s*"([\w-]{11})"/g)].map((m) => m[1]);
-    if (ids.length) return [...new Set(ids)];
-    const any = html.match(/"videoId":"([\w-]{11})"/)?.[1];
-    if (any) return [any];
-  } catch {}
-  try {
-    const res = await searchWeb(`${query} site:youtube.com/watch`);
-    const ids = (res.results || []).map((r) => r.url.match(/[?&]v=([\w-]{11})/)?.[1]).filter(Boolean);
-    if (ids.length) return ids;
-  } catch {}
-  return [];
-}
+// ---------- actions ----------
 const ACTIONS = {
   async open_website({ input }) {
     const [sitePart = '', profilePart = ''] = clean(input).split('|').map((s) => s.trim());
@@ -236,11 +215,7 @@ const ACTIONS = {
     if (!url && /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(q)) url = `https://${q}`;
     if (!url && /^https?:\/\/\S+$/i.test(sitePart)) url = sitePart;
     if (!url) return ACTIONS.web_search({ input: clean(input) });
-    if (FAST_APP_SITES.has(q)) {
-      await openUrl(url, profilePart);
-      return `Opened ${q} in Chrome.`;
-    }
-    const [, page] = await Promise.all([openUrl(url, profilePart), fetchPage(url, 2500).catch(() => null)]);
+    const [, page] = await Promise.all([openUrl(url, profilePart), fetchPage(url, 3000).catch(() => null)]);
     const summary = page?.description || page?.text?.slice(0, 260) || '';
     return summary ? `Opened ${page.title || q} in Chrome. ${summary}` : `Opened ${q} in Chrome.`;
   },
@@ -261,8 +236,11 @@ const ACTIONS = {
   async play_youtube({ input }) {
     const q = clean(input);
     if (!q) return 'What should I play?';
-    const ids = await findYouTubeIds(q);
-    const id = ids[0] || null;
+    let id = null;
+    try {
+      const html = await (await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en-IN' }, signal: AbortSignal.timeout(6000) })).text();
+      id = html.match(/"videoId":"([\w-]{11})"/)?.[1] || null;
+    } catch {}
     await openUrl(id ? `https://www.youtube.com/watch?v=${id}` : `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);
     return id ? `Playing ${q} on YouTube.` : `Opened YouTube results for ${q}.`;
   },
@@ -290,7 +268,7 @@ const ACTIONS = {
     const text = clean(input);
     if (!text) return 'What should I write down?';
     fs.mkdirSync(path.dirname(NOTES), { recursive: true });
-    if (!fs.existsSync(NOTES)) fs.writeFileSync(NOTES, '# Rupali Notes\n\n');
+    if (!fs.existsSync(NOTES)) fs.writeFileSync(NOTES, '# Jarvis Notes\n\n');
     fs.appendFileSync(NOTES, `- ${new Date().toLocaleString('en-IN')}: ${text}\n`);
     return `Noted: ${text}.`;
   },
@@ -344,7 +322,7 @@ const ACTIONS = {
   async speak_on_laptop({ input }) {
     const text = clean(input);
     if (!text) return 'What should the laptop say?';
-    await psEnv(SPEAK, { RUPALI_TEXT: text }, { detached: true });
+    await psEnv(SPEAK, { JARVIS_TEXT: text }, { detached: true });
     return `The laptop is saying: ${text}`;
   },
   async type_text({ input }) {
@@ -353,7 +331,7 @@ const ACTIONS = {
     const enter = /\|\s*(enter|search|submit)\s*$/i.test(raw);
     const text = raw.replace(/\s*\|\s*(enter|search|submit)\s*$/i, '').trim();
     if (!text) return 'What should I type?';
-    const ok = await psEnv(TYPE_SCRIPT, { RUPALI_TEXT: text, RUPALI_ENTER: enter ? '1' : '0' });
+    const ok = await psEnv(TYPE_SCRIPT, { JARVIS_TEXT: text, JARVIS_ENTER: enter ? '1' : '0' });
     if (!ok) return 'I could not type on the screen.';
     return enter ? `Typed ${text} and pressed enter.` : `Typed ${text}.`;
   },
@@ -361,7 +339,7 @@ const ACTIONS = {
     const q = norm(input).replace(/_/g, ' ');
     const seq = KEYS[q];
     if (!seq) return `I can press enter, tab, escape, space, scroll down, scroll up, new tab, close tab, refresh, back, or switch window.`;
-    const ok = await psEnv('Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait($env:RUPALI_KEY)', { RUPALI_KEY: seq });
+    const ok = await psEnv('Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait($env:JARVIS_KEY)', { JARVIS_KEY: seq });
     return ok ? `Pressed ${q}.` : `I could not press ${q}.`;
   },
   async read_screen() {
@@ -375,21 +353,6 @@ const ACTIONS = {
     const raw = clean(input);
     if (!raw || norm(raw) === 'none') return 'Which button or item should I click?';
     const [target, ...rest] = raw.split('|').map((s) => s.trim());
-    if (!rest.length && /\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)\s+(video|song|result|link)\b/i.test(target)) {
-      const scr = await runScreen('url');
-      const ytQuery = scr.url?.match(/youtube\.com\/results\?[^#]*search_query=([^&]+)/i)?.[1];
-      if (ytQuery) {
-        const ids = await findYouTubeIds(decodeURIComponent(ytQuery.replace(/\+/g, ' ')));
-        const idxMap = { first: 0, '1st': 0, second: 1, '2nd': 1, third: 2, '3rd': 2, fourth: 3, '4th': 3, fifth: 4, '5th': 4 };
-        const ord = target.toLowerCase().match(/\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)\b/)?.[1];
-        const vid = ids[idxMap[ord] ?? 0] || ids[0];
-        if (vid) {
-          await openUrl(`https://www.youtube.com/watch?v=${vid}`);
-          return `Playing the ${ord || 'first'} video on YouTube.`;
-        }
-      }
-      return ACTIONS.open_link({ input: target });
-    }
     const r = await runScreen('click', target);
     if (!r.ok) return r.error || `I couldn't find ${target} on the screen.`;
     if (rest.length) {
@@ -429,7 +392,6 @@ const ACTIONS = {
   async open_link({ input }) {
     const q = clean(input);
     if (!q || norm(q) === 'none') return 'Which link should I open?';
-    await waitPendingSearch();
     if (!getLastPage().links.length) {
       const scr = await runScreen('url');
       if (scr.ok && scr.url) await fetchPage(scr.url).catch(() => null);
@@ -471,12 +433,12 @@ const ACTIONS = {
     return url ? `Opened ${sitePart} in your ${prof.name} Chrome profile.` : `Opened your ${prof.name} Chrome profile.`;
   },
   async take_screenshot() {
-    const dir = path.join(os.homedir(), 'Pictures', 'Rupali');
+    const dir = path.join(os.homedir(), 'Pictures', 'Jarvis');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `screenshot-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.png`);
-    const ok = await psEnv('Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save($env:RUPALI_PATH)', { RUPALI_PATH: file });
+    const ok = await psEnv('Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save($env:JARVIS_PATH)', { JARVIS_PATH: file });
     if (!ok || !fs.existsSync(file)) return 'I could not take the screenshot.';
-    return 'Screenshot taken and saved in your Pictures, Rupali folder.';
+    return 'Screenshot taken and saved in your Pictures, Jarvis folder.';
   },
   async set_timer({ input }) {
     const q = clean(input).toLowerCase();
@@ -486,7 +448,7 @@ const ACTIONS = {
     if (secs > 6 * 3600) return 'I can set timers up to 6 hours.';
     const label = clean(input).replace(/^\s*\d+(?:\.\d+)?\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)?\s*(for|to)?\s*/i, '').trim();
     const msg = label ? `Timer done: ${label}` : 'Your timer is done';
-    await psEnv(`Start-Sleep -Seconds ([int]$env:RUPALI_SECS); ${SPEAK}`, { RUPALI_SECS: String(secs), RUPALI_TEXT: msg }, { detached: true });
+    await psEnv(`Start-Sleep -Seconds ([int]$env:JARVIS_SECS); ${SPEAK}`, { JARVIS_SECS: String(secs), JARVIS_TEXT: msg }, { detached: true });
     const human = secs < 60 ? `${secs} seconds` : `${Math.round(secs / 60)} minutes`;
     return `Timer set for ${human}${label ? ` for ${label}` : ''}. The laptop will speak when it's done.`;
   },
@@ -566,13 +528,13 @@ const ACTIONS = {
     await openUrl(FOCUS_MUSIC);
     const label = topic && norm(topic) !== 'none' ? topic : 'your focus session';
     setTimeout(async () => {
-      await psEnv(SPEAK, { RUPALI_TEXT: `Time is up. ${mins} minutes on ${label} done. Take a short break.` }, { detached: true });
-      await monitor.callOwner(`Boss, it's Rupali. Your ${mins} minute focus session on ${label} is done. Great work. Take a five minute break, then tell me if you want another round.`, `focus session done: ${label}`);
+      await psEnv(SPEAK, { JARVIS_TEXT: `Time is up. ${mins} minutes on ${label} done. Take a short break.` }, { detached: true });
+      await monitor.callOwner(`Boss, it's J. Your ${mins} minute focus session on ${label} is done. Great work. Take a five minute break, then tell me if you want another round.`, `focus session done: ${label}`);
     }, mins * 60_000);
     return `Focus session started: ${mins} minute${mins === 1 ? '' : 's'} on ${label}.${opened} Focus music is playing. I'll call you when the time is up.`;
   },
 
-  // ----- deadlines (Rupali calls you before they are due) -----
+  // ----- deadlines (ARRC calls you before they are due) -----
   async add_deadline({ input }) {
     const r = monitor.add(input);
     return r.error || r.text;
@@ -591,7 +553,7 @@ const ALIASES = { open_site: 'open_website', website: 'open_website', search: 'w
 // ---------- auth ----------
 function authorise(req, body) {
   const auth = req.headers.authorization || '';
-  const given = auth.replace(/^Bearer\s+/i, '') || req.headers['x-rupali-token'] || req.headers['x-jarvis-token'] || body.token || '';
+  const given = auth.replace(/^Bearer\s+/i, '') || req.headers['x-jarvis-token'] || body.token || '';
   if (!TOKEN || given.length !== TOKEN.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(TOKEN))) return 'bad token';
   const raw = String(req.headers['x-caller'] || body.caller || body.user_identifier || '').trim();
   if (!OWNER && !OWNER_CALLER_ID) return null;
@@ -617,7 +579,7 @@ http.createServer(async (req, res) => {
   const viaTunnel = Boolean(req.headers['cf-connecting-ip']);
   if (viaTunnel && req.method === 'GET') return json(res, 404, { result: 'Not found' });
   if (req.method === 'GET' && url.pathname === '/status') {
-    return json(res, 200, { owner: OWNER ? `…${OWNER.slice(-2)}` : null, lock: Boolean(OWNER || OWNER_CALLER_ID), lastCaller, allowNoCaller: ALLOW_NO_CALLER, actions: Object.keys(ACTIONS), phone: process.env.RUPALI_PHONE || process.env.JARVIS_PHONE || '' });
+    return json(res, 200, { owner: OWNER ? `…${OWNER.slice(-2)}` : null, lock: Boolean(OWNER || OWNER_CALLER_ID), lastCaller, allowNoCaller: ALLOW_NO_CALLER, actions: Object.keys(ACTIONS), phone: process.env.JARVIS_PHONE || '' });
   }
   if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(PAGE); }
   if (req.method === 'GET' && url.pathname === '/activity') return json(res, 200, activity);
@@ -631,7 +593,7 @@ http.createServer(async (req, res) => {
     let b = {}; try { b = JSON.parse(raw || '{}'); } catch {}
     if (url.pathname === '/monitor/add') { const r = monitor.add(`${b.title || ''} | ${b.when || ''}`); return json(res, r.error ? 400 : 200, { result: r.error || r.text }); }
     if (url.pathname === '/monitor/done') return json(res, 200, { result: monitor.finish(b.id) });
-    if (url.pathname === '/monitor/test-call') return json(res, 200, await monitor.callOwner(b.message || "Boss, it's Rupali. This is a test of your urgent call. Everything is working.", 'test call'));
+    if (url.pathname === '/monitor/test-call') return json(res, 200, await monitor.callOwner(b.message || "Boss, it's J. This is a test of your urgent call. Everything is working.", 'test call'));
     return json(res, 404, { result: 'Unknown endpoint' });
   }
 
@@ -646,7 +608,7 @@ http.createServer(async (req, res) => {
   }
   for (const [k, v] of url.searchParams) if (body[k] === undefined) body[k] = v;
 
-  let name = String(m[1] || body.action || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  let name = m[1] || body.action || '';
   name = ALIASES[name] || name;
   const input = body.input ?? body.query ?? body.text ?? body.name ?? body.url ?? body.app ?? body.site ?? body.note ?? '';
 
@@ -657,18 +619,16 @@ http.createServer(async (req, res) => {
   if (!fn) return json(res, 400, { result: `I can't do ${name || 'that'} yet.` });
 
   // The voice agent can fire the same tool call several times in a burst. Run it once,
-  // answer the repeats with the first result (skip dedupe for repeatable UI/media actions).
+  // answer the repeats with the first result.
   const key = `${name}|${norm(input)}`;
-  const prev = !REPEATABLE.has(name) && recent.get(key);
+  const prev = recent.get(key);
   if (prev && Date.now() - prev.at < DEDUPE_MS) {
     const result = await prev.result;
     return json(res, 200, { ok: true, result });
   }
   if (recent.size > 200) for (const [k, v] of recent) if (Date.now() - v.at > DEDUPE_MS) recent.delete(k);
   const pending = fn({ input });
-  if (!REPEATABLE.has(name)) {
-    recent.set(key, { at: Date.now(), result: pending.catch(() => 'Something went wrong on the laptop.') });
-  }
+  recent.set(key, { at: Date.now(), result: pending.catch(() => 'Something went wrong on the laptop.') });
 
   const callerRaw = String(req.headers['x-caller'] || body.caller || body.user_identifier || '').replace(/\D/g, '');
   const caller = callerRaw ? `…${callerRaw.slice(-2)}` : 'no caller id';
@@ -682,10 +642,9 @@ http.createServer(async (req, res) => {
     json(res, 500, { ok: false, result: 'Something went wrong on the laptop.' });
   }
 }).listen(PORT, () => {
-  console.log(`Rupali action server on http://localhost:${PORT}  owner=${OWNER ? OWNER.slice(0, 4) + '…' : 'NOT SET'}  token=${TOKEN ? 'set' : 'MISSING'}  outbound=${monitor.status().configured ? 'ready' : 'dry-run'}`);
+  console.log(`ARRC action server on http://localhost:${PORT}  owner=${OWNER ? OWNER.slice(0, 4) + '…' : 'NOT SET'}  token=${TOKEN ? 'set' : 'MISSING'}  outbound=${monitor.status().configured ? 'ready' : 'dry-run'}`);
   monitor.start();
   setTimeout(() => buildIndex(true), 2000); // warm the file index so the first "find my file" is fast
-  setTimeout(() => getStartApps(true).catch(() => {}), 3000); // warm Start Menu apps so "open any app" is fast
   // Reading Classroom takes a minute or more, so keep a fresh copy ready for calls.
   const warmClassroom = () => classroom.openList({ fresh: true }).catch((e) => console.log('Classroom refresh failed:', e.message.split(/\r?\n/)[0]));
   // Classroom is opt-in: it opens a Chrome window you sign in to once. Set CLASSROOM_SUBMIT in .env to turn it on.

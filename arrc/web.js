@@ -1,15 +1,11 @@
-// Lightweight web search, page reading, and link surfing for Rupali.
+// Lightweight web search, page reading, and link surfing for J.
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
 const ORDINALS = { first: 0, '1st': 0, one: 0, second: 1, '2nd': 1, two: 1, third: 2, '3rd': 2, three: 2, fourth: 3, '4th': 3, four: 3, fifth: 4, '5th': 4, five: 4 };
 
 let lastPage = { url: '', title: '', description: '', text: '', links: [] };
-let pendingSearch = null;
 
 export function getLastPage() {
   return lastPage;
-}
-export async function waitPendingSearch() {
-  if (pendingSearch) await pendingSearch.catch(() => null);
 }
 
 export function decodeHtml(str) {
@@ -42,67 +38,36 @@ function decodeBingUrl(rawHref) {
   return href;
 }
 
-async function searchWikipedia(query) {
-  const r = await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=5&format=json`, {
-    headers: { 'User-Agent': 'RupaliAssistant/1.0 (https://github.com/Yashwanth-Paleti/Rupali)' },
-    signal: AbortSignal.timeout(3000),
+export async function searchWeb(query) {
+  const r = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(query)}`, {
+    headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' },
+    signal: AbortSignal.timeout(5500),
   });
-  const data = await r.json();
-  return (data?.query?.search || []).map((item) => ({
-    text: `${item.title} - Wikipedia`,
-    url: `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
-    snippet: stripTags(item.snippet || '').slice(0, 220),
-  }));
+  const html = await r.text();
+  const blocks = [...html.matchAll(/<li class="b_algo"[\s\S]*?<\/li>/g)].slice(0, 8);
+  const results = [];
+  for (const b of blocks) {
+    const a = b[0].match(/<h2[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    if (!a) continue;
+    const p = b[0].match(/<p[^>]*>([\s\S]*?)<\/p>/) || b[0].match(/<div class="b_caption"[^>]*>([\s\S]*?)<\/div>/);
+    const title = stripTags(a[2]);
+    const url = decodeBingUrl(a[1]);
+    const snippet = stripTags(p?.[1] || '').slice(0, 220);
+    if (title && /^https?:\/\//i.test(url)) results.push({ text: title, url, snippet });
+  }
+  const summary = results.slice(0, 4).map((x, i) => `${i + 1}. ${x.text}: ${x.snippet}`).join(' ');
+  lastPage = {
+    url: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+    title: `Search results for ${query}`,
+    description: summary,
+    text: summary,
+    links: results.map(({ text, url }) => ({ text, url })),
+  };
+  return { ...lastPage, results };
 }
 
-export function searchWeb(query) {
-  const run = (async () => {
-    const qWords = String(query || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
-    let results = [];
-    try {
-      const r = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=en`, {
-        headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' },
-        signal: AbortSignal.timeout(3000),
-      });
-      const html = await r.text();
-      const blocks = [...html.matchAll(/<li class="b_algo"[\s\S]*?<\/li>/g)].slice(0, 8);
-      for (const b of blocks) {
-        const a = b[0].match(/<h2[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
-        if (!a) continue;
-        const p = b[0].match(/<p[^>]*>([\s\S]*?)<\/p>/) || b[0].match(/<div class="b_caption"[^>]*>([\s\S]*?)<\/div>/);
-        const title = stripTags(a[2]);
-        const url = decodeBingUrl(a[1]);
-        const snippet = stripTags(p?.[1] || '').slice(0, 220);
-        const hay = `${title} ${snippet} ${url}`.toLowerCase();
-        const matchesQuery = !qWords.length || qWords.some((w) => hay.includes(w));
-        if (title && /^https?:\/\//i.test(url) && matchesQuery) results.push({ text: title, url, snippet });
-      }
-    } catch {}
-    if (!results.length) {
-      results = await searchWikipedia(query).catch(() => []);
-    }
-    const summary = results.slice(0, 4).map((x, i) => `${i + 1}. ${x.text}: ${x.snippet}`).join(' ');
-    lastPage = {
-      url: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
-      title: `Search results for ${query}`,
-      description: summary,
-      text: summary,
-      links: results.map(({ text, url }) => ({ text, url })),
-    };
-    return { ...lastPage, results };
-  })();
-  pendingSearch = run.finally(() => { if (pendingSearch === run) pendingSearch = null; });
-  return run;
-}
-
-export async function fetchPage(rawUrl, timeoutMs = 3500) {
+export async function fetchPage(rawUrl, timeoutMs = 5500) {
   const target = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
-  try {
-    const u = new URL(target);
-    if (/google\./i.test(u.hostname) && u.pathname === '/search' && u.searchParams.get('q')) {
-      return await searchWeb(u.searchParams.get('q'));
-    }
-  } catch {}
   const r = await fetch(target, {
     headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' },
     redirect: 'follow',

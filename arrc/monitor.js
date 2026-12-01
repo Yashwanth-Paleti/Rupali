@@ -1,5 +1,5 @@
-// Rupali's watchful side: deadlines and laptop health. When something needs the owner,
-// Rupali phones them through Sarvam's instant outbound call API.
+// ARRC's watchful side: deadlines and laptop health. When something needs the owner,
+// ARRC phones them through Sarvam's instant outbound call API.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -22,10 +22,7 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
   const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; } };
   const save = (list) => fs.writeFileSync(file, JSON.stringify(list, null, 2));
 
-  const configured = () => Boolean(
-    env.SARVAM_WORKSPACE_KEY && env.SARVAM_ORG_ID && env.SARVAM_WORKSPACE_ID &&
-    (env.RUPALI_CONNECTION_ID || env.ARRC_CONNECTION_ID) && (env.RUPALI_APP_ID || env.ARRC_APP_ID) && env.OWNER_NUMBER
-  );
+  const configured = () => Boolean(env.SARVAM_WORKSPACE_KEY && env.SARVAM_ORG_ID && env.SARVAM_WORKSPACE_ID && env.ARRC_CONNECTION_ID && env.ARRC_APP_ID && env.OWNER_NUMBER);
 
   // ---------- parsing ----------
   function parseWhen(text, now = new Date()) {
@@ -106,7 +103,7 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
   async function callOwner(message, reason) {
     const today = new Date().toDateString();
     if (state.day !== today) { state.day = today; state.callsToday = 0; }
-    const entry = { action: 'call_owner', input: reason, caller: 'Rupali → you' };
+    const entry = { action: 'call_owner', input: reason, caller: 'ARRC → you' };
     if (!configured()) {
       record({ ...entry, result: `DRY RUN (outbound not configured): "${message}"` });
       return { ok: false, dryRun: true };
@@ -118,16 +115,13 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
         headers: { 'X-API-Key': env.SARVAM_WORKSPACE_KEY, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           app_config: {
-            app_id: env.RUPALI_APP_ID || env.ARRC_APP_ID,
-            app_version: Number(env.RUPALI_APP_VERSION || env.ARRC_APP_VERSION || 1),
-            connection_config: {
-              connection_id: env.RUPALI_CONNECTION_ID || env.ARRC_CONNECTION_ID,
-              agent_phone_number: env.RUPALI_AGENT_NUMBER || env.ARRC_AGENT_NUMBER,
-            },
+            app_id: env.ARRC_APP_ID,
+            app_version: Number(env.ARRC_APP_VERSION || 1),
+            connection_config: { connection_id: env.ARRC_CONNECTION_ID, agent_phone_number: env.ARRC_AGENT_NUMBER },
             // The agent's greeting is the opening_line variable, so the call opens with the reason.
             // (initial_bot_message alone is ignored by Sarvam; it stays as a fallback.)
             agent_variables: { opening_line: message },
-            app_overrides: { initial_bot_message: message, initial_language_name: env.RUPALI_CALL_LANGUAGE || env.ARRC_CALL_LANGUAGE || 'English' },
+            app_overrides: { initial_bot_message: message, initial_language_name: env.ARRC_CALL_LANGUAGE || 'English' },
           },
           user_config: { user_phone_number: `+${String(env.OWNER_NUMBER).replace(/\D/g, '')}` },
         }),
@@ -152,10 +146,8 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
     return urgentNow || (h >= 7 && h < 23);
   };
 
-  let tickCount = 0;
   // ---------- the watch loop ----------
   async function tick() {
-    tickCount += 1;
     // Deadlines
     const all = load();
     let changed = false;
@@ -168,8 +160,8 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
       if (!due.length && !overdue) continue;
       if (!canCall(left <= 120)) continue;
       const msg = overdue
-        ? `Boss, it's Rupali. This is urgent. ${d.title} was due just now and it is not marked as submitted. Please take a look right away. Say submitted if you have done it.`
-        : `Boss, it's Rupali. Heads up, ${d.title} is due in ${human(left)}, at ${clock(new Date(d.due))}. Please take a look. Say submitted once you are done and I will stop reminding you.`;
+        ? `Boss, it's J. This is urgent. ${d.title} was due just now and it is not marked as submitted. Please take a look right away. Say submitted if you have done it.`
+        : `Boss, it's J. Heads up, ${d.title} is due in ${human(left)}, at ${clock(new Date(d.due))}. Please take a look. Say submitted once you are done and I will stop reminding you.`;
       const r = await callOwner(msg, `deadline: ${d.title}`);
       d.notified.push(...due, ...(overdue ? [0] : []));
       changed = true;
@@ -183,21 +175,21 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
       if (b.charging || b.pct > 20) state.batteryAlerted = false;
       else if (b.pct <= 15 && !state.batteryAlerted && canCall(true)) {
         state.batteryAlerted = true;
-        const msg = `Boss, it's Rupali. Urgent: your laptop battery is at ${b.pct} percent and it is not charging. Please plug it in now or you may lose your work.`;
+        const msg = `Boss, it's J. Urgent: your laptop battery is at ${b.pct} percent and it is not charging. Please plug it in now or you may lose your work.`;
         if (onAlert) onAlert(msg);
         await callOwner(msg, `battery ${b.pct}%`);
       }
     }
 
-    // System health watch (CPU spike, critically low RAM, low disk space) every 3 minutes
-    if (health && tickCount % 3 === 0) {
+    // System health watch (CPU spike, critically low RAM, low disk space)
+    if (health) {
       const h = await health().catch(() => null);
       if (h) {
         if (typeof h.cpu === 'number' && h.cpu >= 92) {
           state.highCpuStreak += 1;
           if (state.highCpuStreak >= 2 && !state.cpuAlerted && canCall(true)) {
             state.cpuAlerted = true;
-            const msg = `Boss, it's Rupali. Warning: your laptop CPU has been at ${h.cpu} percent${h.topApp ? `, mostly from ${h.topApp}` : ''}. You may want to check it.`;
+            const msg = `Boss, it's J. Warning: your laptop CPU has been at ${h.cpu} percent${h.topApp ? `, mostly from ${h.topApp}` : ''}. You may want to check it.`;
             if (onAlert) onAlert(msg);
             await callOwner(msg, `high CPU ${h.cpu}%`);
           }
@@ -209,7 +201,7 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
           state.lowRamStreak += 1;
           if (state.lowRamStreak >= 2 && !state.ramAlerted && canCall(true)) {
             state.ramAlerted = true;
-            const msg = `Boss, it's Rupali. Warning: your laptop memory is very low with only ${h.freeMB} megabytes free${h.topApp ? `, mostly used by ${h.topApp}` : ''}.`;
+            const msg = `Boss, it's J. Warning: your laptop memory is very low with only ${h.freeMB} megabytes free${h.topApp ? `, mostly used by ${h.topApp}` : ''}.`;
             if (onAlert) onAlert(msg);
             await callOwner(msg, `low memory ${h.freeMB} MB`);
           }
@@ -220,7 +212,7 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
         for (const d of (h.disks || [])) {
           if (d.freeGB < 3 && !state.lowDiskAlerted.has(d.id) && canCall(true)) {
             state.lowDiskAlerted.add(d.id);
-            const msg = `Boss, it's Rupali. Warning: drive ${d.id.replace(':', '')} is almost full with only ${d.freeGB} gigabytes left.`;
+            const msg = `Boss, it's J. Warning: drive ${d.id.replace(':', '')} is almost full with only ${d.freeGB} gigabytes left.`;
             if (onAlert) onAlert(msg);
             await callOwner(msg, `low disk ${d.id} ${d.freeGB}GB`);
             break;
@@ -235,7 +227,7 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
   async function reportIssue(summary) {
     if (Date.now() - state.issueAlertedAt < MIN_GAP_MS || !canCall(true)) return;
     state.issueAlertedAt = Date.now();
-    const msg = `Boss, it's Rupali. Something went wrong on your laptop: ${summary}. Please check when you can.`;
+    const msg = `Boss, it's J. Something went wrong on your laptop: ${summary}. Please check when you can.`;
     if (onAlert) onAlert(msg);
     return callOwner(msg, `system issue: ${String(summary).slice(0, 60)}`);
   }

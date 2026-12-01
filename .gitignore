@@ -1,16 +1,16 @@
 # Secrets and local runtime state (never commit)
 .env
 .env.*
-rupali/.env
-rupali/.env.*
-rupali/tunnel-url.txt
-rupali/deadlines.json
-rupali/classroom-state.json
-rupali/.classroom-profile/
+arrc/.env
+arrc/.env.*
+arrc/tunnel-url.txt
+arrc/deadlines.json
+arrc/classroom-state.json
+arrc/.classroom-profile/
 
 # Dependencies
 node_modules/
-rupali/node_modules/
+arrc/node_modules/
 
 # OS / editor artifacts
 .DS_Store
