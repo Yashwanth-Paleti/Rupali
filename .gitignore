@@ -1,0 +1,17 @@
+# Secrets and local runtime state (never commit)
+.env
+.env.*
+arrc/.env
+arrc/.env.*
+arrc/tunnel-url.txt
+arrc/deadlines.json
+arrc/classroom-state.json
+arrc/.classroom-profile/
+
+# Dependencies
+node_modules/
+arrc/node_modules/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
