@@ -5,26 +5,35 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
-Add-Type @"
+
+$dllPath = Join-Path $env:TEMP 'RupaliWin32.dll'
+if (-not (Test-Path $dllPath)) {
+  Add-Type -OutputAssembly $dllPath -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
-public class Win32Screen {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
-  [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
-  public const uint GW_HWNDNEXT = 2;
-  public const int SW_RESTORE = 9;
-  public const uint LEFTDOWN = 0x02;
-  public const uint LEFTUP = 0x04;
-  public const uint WM_GETOBJECT = 0x003D;
+namespace RupaliWin32 {
+  public static class Native {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+  }
 }
 "@
+}
+Add-Type -Path $dllPath
+
+$GW_HWNDNEXT = 2
+$SW_RESTORE = 9
+$LEFTDOWN = [uint32]0x02
+$LEFTUP = [uint32]0x04
+$WM_GETOBJECT = [uint32]0x003D
 
 $BROWSER_RE = 'Chrome|Edge|Firefox|Brave|Ulaa|Opera|Vivaldi|Arc'
 $NOISE = @(
@@ -64,9 +73,9 @@ function Get-ElementLabel($el, [ref]$blankCount) {
 }
 
 function Get-TargetWindow {
-  $hwnd = [Win32Screen]::GetForegroundWindow()
+  $hwnd = [RupaliWin32.Native]::GetForegroundWindow()
   for ($i = 0; $i -lt 12 -and $hwnd -ne [IntPtr]::Zero; $i++) {
-    if ([Win32Screen]::IsWindowVisible($hwnd)) {
+    if ([RupaliWin32.Native]::IsWindowVisible($hwnd)) {
       try {
         $el = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
         $nm = Get-CleanName $el
@@ -75,7 +84,7 @@ function Get-TargetWindow {
         }
       } catch {}
     }
-    $hwnd = [Win32Screen]::GetWindow($hwnd, [Win32Screen]::GW_HWNDNEXT)
+    $hwnd = [RupaliWin32.Native]::GetWindow($hwnd, $GW_HWNDNEXT)
   }
   $root = [System.Windows.Automation.AutomationElement]::RootElement
   $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
@@ -115,15 +124,15 @@ function Wake-BrowserDocument($win, $cond) {
     $h = [IntPtr]::new($win.Current.NativeWindowHandle)
     if ($h -ne [IntPtr]::Zero) {
       $res = [IntPtr]::Zero
-      [Win32Screen]::SendMessageTimeout($h, [Win32Screen]::WM_GETOBJECT, [IntPtr]::Zero, [IntPtr]::new(-4), 2, 200, [ref]$res) | Out-Null
+      [RupaliWin32.Native]::SendMessageTimeout($h, $WM_GETOBJECT, [IntPtr]::Zero, [IntPtr]::new(-4), 2, 200, [ref]$res) | Out-Null
     }
   } catch {}
   $docCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
   $doc = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $docCond)
   if (-not $doc) { return $null }
   $all = $doc.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-  if ($all.Count -le 2) {
-    Start-Sleep -Milliseconds 350
+  for ($try = 0; $try -lt 2 -and $all.Count -le 2; $try++) {
+    Start-Sleep -Milliseconds 300
     $all = $doc.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
   }
   return @{ doc = $doc; items = $all }
@@ -138,11 +147,11 @@ function Click-Element($el) {
   if (-not [double]::IsInfinity($rect.Width) -and $rect.Width -gt 2 -and $rect.Height -gt 2) {
     $cx = [int][Math]::Round($rect.Left + ($rect.Width / 2))
     $cy = [int][Math]::Round($rect.Top + ($rect.Height / 2))
-    [Win32Screen]::SetCursorPos($cx, $cy) | Out-Null
-    Start-Sleep -Milliseconds 60
-    [Win32Screen]::mouse_event([Win32Screen]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 40
-    [Win32Screen]::mouse_event([Win32Screen]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+    [RupaliWin32.Native]::SetCursorPos($cx, $cy) | Out-Null
+    Start-Sleep -Milliseconds 50
+    [RupaliWin32.Native]::mouse_event($LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 35
+    [RupaliWin32.Native]::mouse_event($LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
     return $true
   }
   $inv = $null
@@ -178,8 +187,8 @@ if ($Mode -eq 'focus') {
   if ($bestWin) {
     $h = [IntPtr]::new($bestWin.Current.NativeWindowHandle)
     if ($h -ne [IntPtr]::Zero) {
-      if ([Win32Screen]::IsIconic($h)) { [Win32Screen]::ShowWindow($h, [Win32Screen]::SW_RESTORE) | Out-Null }
-      [Win32Screen]::SetForegroundWindow($h) | Out-Null
+      if ([RupaliWin32.Native]::IsIconic($h)) { [RupaliWin32.Native]::ShowWindow($h, $SW_RESTORE) | Out-Null }
+      [RupaliWin32.Native]::SetForegroundWindow($h) | Out-Null
       @{ ok = $true; switched = $bestWinName; kind = 'window' } | ConvertTo-Json -Compress
       exit 0
     }
@@ -195,9 +204,9 @@ if ($Mode -eq 'focus') {
         if ($tn -and $tn.ToLowerInvariant().Contains($target)) {
           $h = [IntPtr]::new($w.Current.NativeWindowHandle)
           if ($h -ne [IntPtr]::Zero) {
-            if ([Win32Screen]::IsIconic($h)) { [Win32Screen]::ShowWindow($h, [Win32Screen]::SW_RESTORE) | Out-Null }
-            [Win32Screen]::SetForegroundWindow($h) | Out-Null
-            Start-Sleep -Milliseconds 120
+            if ([RupaliWin32.Native]::IsIconic($h)) { [RupaliWin32.Native]::ShowWindow($h, $SW_RESTORE) | Out-Null }
+            [RupaliWin32.Native]::SetForegroundWindow($h) | Out-Null
+            Start-Sleep -Milliseconds 100
           }
           Click-Element $t | Out-Null
           @{ ok = $true; switched = $tn; kind = 'tab' } | ConvertTo-Json -Compress
@@ -299,10 +308,10 @@ if (-not $target) {
   exit 0
 }
 
-$tLower = $target.ToLowerInvariant()
+$tLower = ($target.ToLowerInvariant() -replace '^(click|press|tap|open|select|choose)\s+', '' -replace '\s+(button|link|tab|icon|field|box|option)$', '').Trim()
 $tWords = @($tLower -split '[^a-z0-9]+' | Where-Object { $_ -and $_ -notin @('the','a','an','button','link','tab','icon','option','on','click','press','tap','open','field','box','space','empty','blank') })
 if ($tWords.Count -eq 0) { $tWords = @($tLower) }
-$wantsBlank = $tLower -match '\b(blank|empty|input|text box|textbox|field|space|search box|type here)\b'
+$wantsBlank = $target.ToLowerInvariant() -match '\b(blank|empty|input|text box|textbox|field|space|search box|type here)\b'
 
 function Find-BestMatch($elements) {
   $bestEl = $null; $bestName = ''; $bestScore = 0; $bestType = ''
@@ -354,24 +363,31 @@ if (-not $match.el -and $sw.ElapsedMilliseconds -lt 3000) {
 }
 
 if (-not $match.el -and $isBrowser -and -not $wantsBlank) {
-  # Same-page in-browser fallback: focus browser, Ctrl+F finds and focuses links/buttons on the active page
+  # Verified same-page Ctrl+F fallback: only presses Enter if browser actually highlights a match.
   try {
     $wh = [IntPtr]::new($win.Current.NativeWindowHandle)
-    if ($wh -ne [IntPtr]::Zero) { [Win32Screen]::SetForegroundWindow($wh) | Out-Null; Start-Sleep -Milliseconds 80 }
+    if ($wh -ne [IntPtr]::Zero) { [RupaliWin32.Native]::SetForegroundWindow($wh) | Out-Null; Start-Sleep -Milliseconds 80 }
     $prevClip = try { [System.Windows.Forms.Clipboard]::GetText() } catch { '' }
-    [System.Windows.Forms.Clipboard]::SetText($target)
+    [System.Windows.Forms.Clipboard]::SetText($tLower)
     [System.Windows.Forms.SendKeys]::SendWait('^f')
-    Start-Sleep -Milliseconds 120
+    Start-Sleep -Milliseconds 100
     [System.Windows.Forms.SendKeys]::SendWait('^a^v')
-    Start-Sleep -Milliseconds 180
+    Start-Sleep -Milliseconds 150
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    Start-Sleep -Milliseconds 120
+    Start-Sleep -Milliseconds 100
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     Start-Sleep -Milliseconds 80
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    $sentinel = '__RUPALI_NO_MATCH__'
+    [System.Windows.Forms.Clipboard]::SetText($sentinel)
+    [System.Windows.Forms.SendKeys]::SendWait('^c')
+    Start-Sleep -Milliseconds 80
+    $copied = try { [System.Windows.Forms.Clipboard]::GetText() } catch { $sentinel }
     if ($prevClip) { try { [System.Windows.Forms.Clipboard]::SetText($prevClip) } catch {} }
-    @{ ok = $true; window = $winName; clicked = $target; type = 'InPageFind' } | ConvertTo-Json -Compress
-    exit 0
+    if ($copied -and $copied -ne $sentinel) {
+      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+      @{ ok = $true; window = $winName; clicked = $target; type = 'InPageFind' } | ConvertTo-Json -Compress
+      exit 0
+    }
   } catch {}
 }
 

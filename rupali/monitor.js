@@ -152,8 +152,10 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
     return urgentNow || (h >= 7 && h < 23);
   };
 
+  let tickCount = 0;
   // ---------- the watch loop ----------
   async function tick() {
+    tickCount += 1;
     // Deadlines
     const all = load();
     let changed = false;
@@ -187,8 +189,8 @@ export function createMonitor({ root, env, record, battery, health = null, onAle
       }
     }
 
-    // System health watch (CPU spike, critically low RAM, low disk space)
-    if (health) {
+    // System health watch (CPU spike, critically low RAM, low disk space) every 3 minutes
+    if (health && tickCount % 3 === 0) {
       const h = await health().catch(() => null);
       if (h) {
         if (typeof h.cpu === 'number' && h.cpu >= 92) {

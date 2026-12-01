@@ -34,7 +34,8 @@ const NOTES = path.join(os.homedir(), 'Documents', 'Rupali Notes.md');
 
 const activity = []; // newest first, shown on the live page
 const recent = new Map(); // "action|input" -> { at, result promise }, for burst de-duplication
-const DEDUPE_MS = 10_000;
+const DEDUPE_MS = 1500;
+const REPEATABLE = new Set(['press_key', 'media_control', 'type_text', 'click_on_screen']);
 function record(entry) {
   activity.unshift({ at: new Date().toLocaleTimeString('en-IN'), ...entry });
   activity.length = Math.min(activity.length, 50);
@@ -92,7 +93,7 @@ const runScreen = (mode, target = '') => new Promise((resolve) => {
 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SPEAK = 'Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate=0; $s.Speak($env:RUPALI_TEXT)';
-const KEY = (vk, times = 1) => `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class K { [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo); }'; 1..${times} | % { [K]::keybd_event(${vk},0,0,0); Start-Sleep -Milliseconds 20; [K]::keybd_event(${vk},0,2,0); Start-Sleep -Milliseconds 40 }`;
+const KEY = (vk, times = 1) => `$dll=Join-Path $env:TEMP 'RupaliWin32.dll'; if(Test-Path $dll){Add-Type -Path $dll}else{Add-Type -OutputAssembly $dll -TypeDefinition 'using System;using System.Runtime.InteropServices;namespace RupaliWin32{public static class Native{[DllImport("user32.dll")]public static extern void keybd_event(byte bVk,byte bScan,uint dwFlags,int dwExtraInfo);}}'}; 1..${times} | % { [RupaliWin32.Native]::keybd_event(${vk},0,0,0); Start-Sleep -Milliseconds 20; [RupaliWin32.Native]::keybd_event(${vk},0,2,0); Start-Sleep -Milliseconds 30 }`;
 const MEDIA = {
   play: [KEY(0xB3), 'Toggled play and pause.'], pause: [KEY(0xB3), 'Toggled play and pause.'], resume: [KEY(0xB3), 'Toggled play and pause.'],
   next: [KEY(0xB0), 'Skipped to the next track.'], previous: [KEY(0xB1), 'Went back to the previous track.'], back: [KEY(0xB1), 'Went back to the previous track.'],
@@ -100,7 +101,7 @@ const MEDIA = {
   'volume down': [KEY(0xAE, 6), 'Turned the volume down.'], quieter: [KEY(0xAE, 6), 'Turned the volume down.'],
   mute: [KEY(0xAD), 'Toggled mute.'], unmute: [KEY(0xAD), 'Toggled mute.'],
 };
-const TYPE_SCRIPT = 'Add-Type -AssemblyName System.Windows.Forms; $prev = try { [System.Windows.Forms.Clipboard]::GetText() } catch { "" }; Set-Clipboard -Value $env:RUPALI_TEXT; Start-Sleep -Milliseconds 80; [System.Windows.Forms.SendKeys]::SendWait("^v" + $(if($env:RUPALI_ENTER -eq "1"){"{ENTER}"}else{""})); Start-Sleep -Milliseconds 120; if ($prev) { try { Set-Clipboard -Value $prev } catch {} }';
+const TYPE_SCRIPT = 'Add-Type -AssemblyName System.Windows.Forms; $prev = try { [System.Windows.Forms.Clipboard]::GetText() } catch { "" }; [System.Windows.Forms.Clipboard]::SetText($env:RUPALI_TEXT); Start-Sleep -Milliseconds 100; [System.Windows.Forms.SendKeys]::SendWait("^v" + $(if($env:RUPALI_ENTER -eq "1"){"{ENTER}"}else{""})); Start-Sleep -Milliseconds 120; if ($prev) { try { [System.Windows.Forms.Clipboard]::SetText($prev) } catch {} }';
 const KEYS = {
   enter: '{ENTER}', return: '{ENTER}', submit: '{ENTER}', tab: '{TAB}', escape: '{ESC}', esc: '{ESC}',
   space: ' ', backspace: '{BACKSPACE}', up: '{UP}', down: '{DOWN}', left: '{LEFT}', right: '{RIGHT}',
@@ -205,6 +206,8 @@ const APPS = {
 const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
 const norm = (s) => clean(s).toLowerCase().replace(/^(the|my)\s+/, '').replace(/[.!?]+$/, '');
 
+const FAST_APP_SITES = new Set(['youtube', 'gmail', 'google', 'whatsapp', 'maps', 'google maps', 'calendar', 'google calendar', 'drive', 'google drive', 'twitter', 'x', 'instagram', 'netflix', 'spotify', 'chatgpt', 'claude', 'sarvam']);
+
 // ---------- actions ----------
 const ACTIONS = {
   async open_website({ input }) {
@@ -215,7 +218,11 @@ const ACTIONS = {
     if (!url && /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(q)) url = `https://${q}`;
     if (!url && /^https?:\/\/\S+$/i.test(sitePart)) url = sitePart;
     if (!url) return ACTIONS.web_search({ input: clean(input) });
-    const [, page] = await Promise.all([openUrl(url, profilePart), fetchPage(url, 3000).catch(() => null)]);
+    if (FAST_APP_SITES.has(q)) {
+      await openUrl(url, profilePart);
+      return `Opened ${q} in Chrome.`;
+    }
+    const [, page] = await Promise.all([openUrl(url, profilePart), fetchPage(url, 2500).catch(() => null)]);
     const summary = page?.description || page?.text?.slice(0, 260) || '';
     return summary ? `Opened ${page.title || q} in Chrome. ${summary}` : `Opened ${q} in Chrome.`;
   },
@@ -238,8 +245,8 @@ const ACTIONS = {
     if (!q) return 'What should I play?';
     let id = null;
     try {
-      const html = await (await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en-IN' }, signal: AbortSignal.timeout(6000) })).text();
-      id = html.match(/"videoId":"([\w-]{11})"/)?.[1] || null;
+      const html = await (await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en-IN' }, signal: AbortSignal.timeout(4500) })).text();
+      id = html.match(/"videoRenderer":\{"videoId":"([\w-]{11})"/)?.[1] || html.match(/"videoId":"([\w-]{11})"/)?.[1] || null;
     } catch {}
     await openUrl(id ? `https://www.youtube.com/watch?v=${id}` : `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);
     return id ? `Playing ${q} on YouTube.` : `Opened YouTube results for ${q}.`;
@@ -608,7 +615,7 @@ http.createServer(async (req, res) => {
   }
   for (const [k, v] of url.searchParams) if (body[k] === undefined) body[k] = v;
 
-  let name = m[1] || body.action || '';
+  let name = String(m[1] || body.action || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   name = ALIASES[name] || name;
   const input = body.input ?? body.query ?? body.text ?? body.name ?? body.url ?? body.app ?? body.site ?? body.note ?? '';
 
@@ -619,16 +626,18 @@ http.createServer(async (req, res) => {
   if (!fn) return json(res, 400, { result: `I can't do ${name || 'that'} yet.` });
 
   // The voice agent can fire the same tool call several times in a burst. Run it once,
-  // answer the repeats with the first result.
+  // answer the repeats with the first result (skip dedupe for repeatable UI/media actions).
   const key = `${name}|${norm(input)}`;
-  const prev = recent.get(key);
+  const prev = !REPEATABLE.has(name) && recent.get(key);
   if (prev && Date.now() - prev.at < DEDUPE_MS) {
     const result = await prev.result;
     return json(res, 200, { ok: true, result });
   }
   if (recent.size > 200) for (const [k, v] of recent) if (Date.now() - v.at > DEDUPE_MS) recent.delete(k);
   const pending = fn({ input });
-  recent.set(key, { at: Date.now(), result: pending.catch(() => 'Something went wrong on the laptop.') });
+  if (!REPEATABLE.has(name)) {
+    recent.set(key, { at: Date.now(), result: pending.catch(() => 'Something went wrong on the laptop.') });
+  }
 
   const callerRaw = String(req.headers['x-caller'] || body.caller || body.user_identifier || '').replace(/\D/g, '');
   const caller = callerRaw ? `…${callerRaw.slice(-2)}` : 'no caller id';
@@ -645,6 +654,7 @@ http.createServer(async (req, res) => {
   console.log(`Rupali action server on http://localhost:${PORT}  owner=${OWNER ? OWNER.slice(0, 4) + '…' : 'NOT SET'}  token=${TOKEN ? 'set' : 'MISSING'}  outbound=${monitor.status().configured ? 'ready' : 'dry-run'}`);
   monitor.start();
   setTimeout(() => buildIndex(true), 2000); // warm the file index so the first "find my file" is fast
+  setTimeout(() => getStartApps(true).catch(() => {}), 3000); // warm Start Menu apps so "open any app" is fast
   // Reading Classroom takes a minute or more, so keep a fresh copy ready for calls.
   const warmClassroom = () => classroom.openList({ fresh: true }).catch((e) => console.log('Classroom refresh failed:', e.message.split(/\r?\n/)[0]));
   // Classroom is opt-in: it opens a Chrome window you sign in to once. Set CLASSROOM_SUBMIT in .env to turn it on.

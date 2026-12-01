@@ -41,7 +41,7 @@ function decodeBingUrl(rawHref) {
 export async function searchWeb(query) {
   const r = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(query)}`, {
     headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' },
-    signal: AbortSignal.timeout(5500),
+    signal: AbortSignal.timeout(3000),
   });
   const html = await r.text();
   const blocks = [...html.matchAll(/<li class="b_algo"[\s\S]*?<\/li>/g)].slice(0, 8);
@@ -66,7 +66,7 @@ export async function searchWeb(query) {
   return { ...lastPage, results };
 }
 
-export async function fetchPage(rawUrl, timeoutMs = 5500) {
+export async function fetchPage(rawUrl, timeoutMs = 3500) {
   const target = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
   const r = await fetch(target, {
     headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' },
