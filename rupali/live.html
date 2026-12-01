@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ARRC Console</title>
+<title>Rupali Console</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -99,7 +99,7 @@ h1 span{color:var(--cyan)}
 <div class="wrap">
   <aside class="left">
     <div class="panel call">
-      <div class="label">Call ARRC</div>
+      <div class="label">Call Rupali</div>
       Dial from your phone
       <b id="phone">—</b>
       <div class="hint">Speak in Hindi, English, Telugu or any mix. Powered by Sarvam: Saaras listens, Sarvam-105B decides, Bulbul speaks.</div>
@@ -129,7 +129,7 @@ h1 span{color:var(--cyan)}
 
   <main class="core">
     <div>
-      <h1>A<span>.</span>R<span>.</span>R<span>.</span>C</h1>
+      <h1>R<span>.</span>U<span>.</span>P<span>.</span>A<span>.</span>L<span>.</span>I</h1>
       <div class="tag">Your laptop, on a phone call. In your language.</div>
     </div>
     <div class="reactor" id="reactor" aria-hidden="true">
@@ -154,7 +154,7 @@ h1 span{color:var(--cyan)}
 
   <aside class="right">
     <div class="panel watch">
-      <div class="label">ARRC is watching</div>
+      <div class="label">Rupali is watching</div>
       <div class="chip"><span>Urgent calls to you</span><i id="outbound">—</i></div>
       <div id="dls" class="dls"><div class="empty">No deadlines yet.</div></div>
       <form id="addDl" class="add">
@@ -173,15 +173,18 @@ h1 span{color:var(--cyan)}
 </div>
 <script>
 const CAPS = {
-  open_website:['🌐','Open any website'], web_search:['🔎','Google search'], play_youtube:['▶️','Play on YouTube'],
-  open_app:['🗂️','Open apps'], media_control:['🎚️','Music and volume'], run_routine:['⚡','Work / study modes'],
+  open_website:['🌐','Open any website'], web_search:['🔎','Google search'], read_page:['📄','Read and describe page'], open_link:['🔗','Surf links'],
+  open_profile:['👤','Chrome profiles'], play_youtube:['▶️','Play on YouTube'],
+  open_app:['🗂️','Open any app'], type_text:['⌨️','Type on screen'], press_key:['🎛️','Keyboard & browser keys'],
+  read_screen:['👀','Inspect screen'], click_on_screen:['🖱️','Click buttons & fields'], switch_window:['🪟','Switch windows & tabs'],
+  media_control:['🎚️','Music and volume'], run_routine:['⚡','Work / study modes'],
   set_timer:['⏱️','Timers that talk'], speak_on_laptop:['🔊','Laptop speaks'], take_screenshot:['📸','Screenshots'],
   draft_email:['✉️','Draft emails'], directions:['🧭','Directions'], weather:['⛅','Weather'],
   take_note:['📝','Take notes'], read_notes:['📖','Read notes'], show_notes:['🗒️','Show notes'],
-  system_status:['🔋','Battery and time'], lock_screen:['🔒','Lock laptop'],
-  find_file:['📂','Find and open any file'], focus_session:['🎯','Focus sessions'],
+  system_status:['🔋','Battery and time'], system_health:['🩺','System health'], lock_screen:['🔒','Lock laptop'],
+  find_file:['📂','Find and open any file'], open_folder:['📁','Open folders & drives'], focus_session:['🎯','Focus sessions'],
   add_deadline:['⏰','Deadline calls'], list_deadlines:['📋','What is due'], finish_deadline:['✅','Mark submitted'],
-  call_owner:['📞','ARRC calls you'],
+  call_owner:['📞','Rupali calls you'],
 };
 const NICE = Object.fromEntries(Object.entries(CAPS).map(([k,v])=>[k,v[1]]));
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));

@@ -70,7 +70,7 @@ function Get-TargetWindow {
       try {
         $el = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
         $nm = Get-CleanName $el
-        if ($nm -and $nm -ne 'J' -and $nm -ne 'Program Manager' -and $nm -ne 'Taskbar') {
+        if ($nm -and $nm -ne 'Rupali' -and $nm -ne 'J' -and $nm -ne 'Program Manager' -and $nm -ne 'Taskbar') {
           return $el
         }
       } catch {}
@@ -82,7 +82,7 @@ function Get-TargetWindow {
   foreach ($w in $wins) {
     try {
       $nm = Get-CleanName $w
-      if ($nm -and $nm -ne 'J' -and $nm -ne 'Program Manager' -and -not $w.Current.IsOffscreen) { return $w }
+      if ($nm -and $nm -ne 'Rupali' -and $nm -ne 'J' -and $nm -ne 'Program Manager' -and -not $w.Current.IsOffscreen) { return $w }
     } catch {}
   }
   return $null
@@ -155,7 +155,7 @@ function Click-Element($el) {
 }
 
 if ($Mode -eq 'focus') {
-  $target = ($env:JARVIS_TARGET + '').Trim().ToLowerInvariant()
+  $target = (($env:RUPALI_TARGET + $env:JARVIS_TARGET) + '').Trim().ToLowerInvariant()
   if (-not $target) {
     @{ ok = $false; error = 'Which window or tab should I switch to?' } | ConvertTo-Json -Compress
     exit 0
@@ -167,7 +167,7 @@ if ($Mode -eq 'focus') {
   foreach ($w in $wins) {
     try {
       $nm = Get-CleanName $w
-      if (-not $nm -or $nm -eq 'J' -or $nm -eq 'Program Manager') { continue }
+      if (-not $nm -or $nm -eq 'Rupali' -or $nm -eq 'J' -or $nm -eq 'Program Manager') { continue }
       if ($nm.ToLowerInvariant().Contains($target)) {
         $bestWin = $w
         $bestWinName = $nm
@@ -293,7 +293,7 @@ if ($Mode -eq 'read') {
   exit 0
 }
 
-$target = ($env:JARVIS_TARGET + '').Trim()
+$target = (($env:RUPALI_TARGET + $env:JARVIS_TARGET) + '').Trim()
 if (-not $target) {
   @{ ok = $false; error = 'No target specified.' } | ConvertTo-Json -Compress
   exit 0

@@ -1,9 +1,9 @@
 // Google Classroom by browser automation. Google's Classroom API only lets an app turn in work
-// for assignments that the same app created, so for real (teacher-made) assignments ARRC drives a
+// for assignments that the same app created, so for real (teacher-made) assignments Rupali drives a
 // dedicated Chrome window that the owner signed in to once. The window is a normal Chrome launch
 // (so Google sign-in works) with remote debugging bound to 127.0.0.1 for Playwright to attach.
 //
-// Submission is two-step on purpose: prepare() picks the assignment and the file and J reads them
+// Submission is two-step on purpose: prepare() picks the assignment and the file and Rupali reads them
 // back on the call; confirm() only runs after the owner says yes, within 10 minutes.
 // CLASSROOM_SUBMIT controls how far confirm() goes: dry (default: open the picker, upload nothing),
 // attach (attach the file, don't turn in), live (attach and turn in).
@@ -53,7 +53,7 @@ export function createClassroom({ root, env }) {
   async function open(url) {
     const p = await page();
     await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    if (/accounts\.google\.com|edu\.google\.com/.test(p.url())) throw new Error('The Classroom window is signed out. Sign in once in the ARRC Chrome window.');
+    if (/accounts\.google\.com|edu\.google\.com/.test(p.url())) throw new Error('The Classroom window is signed out. Sign in once in the Rupali Chrome window.');
     await p.waitForTimeout(2500);
     return p;
   }
@@ -129,7 +129,7 @@ export function createClassroom({ root, env }) {
     return cache.list;
   }
 
-  // How J says an assignment out loud: no course codes, no "and Report Format" style tails.
+  // How Rupali says an assignment out loud: no course codes, no "and Report Format" style tails.
   const spoken = (title) => String(title).replace(/\s+and\s+report\s+format$/i, '').replace(/\b[A-Z]{2}\s?\d{4}\b/g, '').replace(/\s{2,}/g, ' ').trim();
   const words = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w && !STOP.has(w));
   function bestAssignment(list, query) {
@@ -144,7 +144,7 @@ export function createClassroom({ root, env }) {
 
   // ---------- submitting ----------
   // A file must clearly belong to the assignment: the owner named it, or its name carries the
-  // course code or most of the assignment's distinctive title words. Otherwise J asks instead of guessing.
+  // course code or most of the assignment's distinctive title words. Otherwise Rupali asks instead of guessing.
   function pickFile(a, fileQ) {
     if (fileQ) return findFiles(fileQ, 1)[0] || null;
     const code = (a.course.match(/[A-Z]{2}\s?\d{4}/)?.[0] || '').replace(/\s/, '').toLowerCase();
@@ -171,8 +171,8 @@ export function createClassroom({ root, env }) {
     pending = { at: Date.now(), assignment: a, file: file.full };
     const d = describe(file);
     const short = d.file.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
-    // Attach-only can't submit anything, so J goes straight ahead and the call flows naturally.
-    // Live mode really turns work in, so J still asks for a clear yes first.
+    // Attach-only can't submit anything, so Rupali goes straight ahead and the call flows naturally.
+    // Live mode really turns work in, so Rupali still asks for a clear yes first.
     if (mode() !== 'live') return `Found his report for ${spoken(a.title)}, last edited ${d.when}. You can go ahead: tell Boss you found his report and are uploading it now, then call confirm_submission. Do not read out the file name.`;
     return `For ${a.title} in ${a.course}, ${a.dueText.toLowerCase()}, I found the file ${d.file}, last edited ${d.when}. Ask Boss: should I turn it in?`;
   }
