@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findFiles, findFolders, describe, describeFolder, parseQuery, buildIndex } from './files.js';
-import { searchWeb, fetchPage, findLink, getLastPage } from './web.js';
+import { searchWeb, fetchPage, findLink, getLastPage, waitPendingSearch } from './web.js';
 import { createMonitor } from './monitor.js';
 import { createClassroom } from './classroom.js';
 
@@ -208,7 +208,25 @@ const norm = (s) => clean(s).toLowerCase().replace(/^(the|my)\s+/, '').replace(/
 
 const FAST_APP_SITES = new Set(['youtube', 'gmail', 'google', 'whatsapp', 'maps', 'google maps', 'calendar', 'google calendar', 'drive', 'google drive', 'twitter', 'x', 'instagram', 'netflix', 'spotify', 'chatgpt', 'claude', 'sarvam']);
 
-// ---------- actions ----------
+async function findYouTubeIds(query) {
+  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
+  try {
+    const html = await (await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, {
+      headers: { 'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9' },
+      signal: AbortSignal.timeout(4500),
+    })).text();
+    const ids = [...html.matchAll(/"videoRenderer":\s*\{\s*"videoId":\s*"([\w-]{11})"/g)].map((m) => m[1]);
+    if (ids.length) return [...new Set(ids)];
+    const any = html.match(/"videoId":"([\w-]{11})"/)?.[1];
+    if (any) return [any];
+  } catch {}
+  try {
+    const res = await searchWeb(`${query} site:youtube.com/watch`);
+    const ids = (res.results || []).map((r) => r.url.match(/[?&]v=([\w-]{11})/)?.[1]).filter(Boolean);
+    if (ids.length) return ids;
+  } catch {}
+  return [];
+}
 const ACTIONS = {
   async open_website({ input }) {
     const [sitePart = '', profilePart = ''] = clean(input).split('|').map((s) => s.trim());
@@ -243,11 +261,8 @@ const ACTIONS = {
   async play_youtube({ input }) {
     const q = clean(input);
     if (!q) return 'What should I play?';
-    let id = null;
-    try {
-      const html = await (await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en-IN' }, signal: AbortSignal.timeout(4500) })).text();
-      id = html.match(/"videoRenderer":\{"videoId":"([\w-]{11})"/)?.[1] || html.match(/"videoId":"([\w-]{11})"/)?.[1] || null;
-    } catch {}
+    const ids = await findYouTubeIds(q);
+    const id = ids[0] || null;
     await openUrl(id ? `https://www.youtube.com/watch?v=${id}` : `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);
     return id ? `Playing ${q} on YouTube.` : `Opened YouTube results for ${q}.`;
   },
@@ -360,6 +375,21 @@ const ACTIONS = {
     const raw = clean(input);
     if (!raw || norm(raw) === 'none') return 'Which button or item should I click?';
     const [target, ...rest] = raw.split('|').map((s) => s.trim());
+    if (!rest.length && /\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)\s+(video|song|result|link)\b/i.test(target)) {
+      const scr = await runScreen('url');
+      const ytQuery = scr.url?.match(/youtube\.com\/results\?[^#]*search_query=([^&]+)/i)?.[1];
+      if (ytQuery) {
+        const ids = await findYouTubeIds(decodeURIComponent(ytQuery.replace(/\+/g, ' ')));
+        const idxMap = { first: 0, '1st': 0, second: 1, '2nd': 1, third: 2, '3rd': 2, fourth: 3, '4th': 3, fifth: 4, '5th': 4 };
+        const ord = target.toLowerCase().match(/\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)\b/)?.[1];
+        const vid = ids[idxMap[ord] ?? 0] || ids[0];
+        if (vid) {
+          await openUrl(`https://www.youtube.com/watch?v=${vid}`);
+          return `Playing the ${ord || 'first'} video on YouTube.`;
+        }
+      }
+      return ACTIONS.open_link({ input: target });
+    }
     const r = await runScreen('click', target);
     if (!r.ok) return r.error || `I couldn't find ${target} on the screen.`;
     if (rest.length) {
@@ -399,6 +429,7 @@ const ACTIONS = {
   async open_link({ input }) {
     const q = clean(input);
     if (!q || norm(q) === 'none') return 'Which link should I open?';
+    await waitPendingSearch();
     if (!getLastPage().links.length) {
       const scr = await runScreen('url');
       if (scr.ok && scr.url) await fetchPage(scr.url).catch(() => null);
